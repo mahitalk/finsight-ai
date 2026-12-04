@@ -1,0 +1,2 @@
+# Keep binary files byte-for-byte (no line-ending conversion)
+*.pdf binary
