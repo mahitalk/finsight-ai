@@ -1,10 +1,11 @@
 import { GoogleGenAI } from "@google/genai";
 
-export const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL ?? "gemini-3.8-flash";
+// Flash-Lite is fast and rarely overloaded on the free tier; the bigger model is only a fallback.
+export const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL ?? "gemini-3.5-flash-lite";
 export const EMBED_MODEL = process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001";
 
-/** Tried in order when the main model is busy. */
-export const CHAT_MODELS = [CHAT_MODEL, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"].filter(
+/** Tried in order when a model is busy. */
+export const CHAT_MODELS = [CHAT_MODEL, "gemini-3.1-flash-lite", "gemini-3.8-flash"].filter(
   (m, i, all) => all.indexOf(m) === i
 );
 
@@ -55,7 +56,7 @@ export function getGemini(): GoogleGenAI {
   client ??= new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: 60_000,
+      timeout: 25_000,
       retryOptions: { attempts: 1 },
     },
   });

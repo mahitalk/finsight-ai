@@ -8,7 +8,7 @@ exact page — click a citation and the PDF viewer jumps to that page.
 
 ## Features
 
-- **PDF upload** with drag and drop (text-based PDFs up to 15 MB)
+- **PDF upload** with drag and drop (text-based PDFs up to 4 MB)
 - **Retrieval-augmented generation (RAG)**: page-aware chunking, Gemini embeddings, cosine-similarity search
 - **Streaming answers** rendered as Markdown (bullets, tables)
 - **Clickable citations** `[1]` that open the source page in the built-in PDF viewer
@@ -23,17 +23,19 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS · Google Gemi
 
 1. **Upload** — `POST /api/upload` extracts text page by page with `unpdf`.
 2. **Chunk** — each page is split into ~1,000-character chunks with 200 characters of overlap; chunks never cross pages, so every chunk keeps its page number.
-3. **Embed** — chunks are embedded with `gemini-embedding-001` (`RETRIEVAL_DOCUMENT`) and kept in an in-memory vector store.
-4. **Ask** — `POST /api/chat` embeds the question (`RETRIEVAL_QUERY`), picks the top 5 chunks by cosine similarity and sends them to Gemini as numbered sources.
-5. **Stream** — the answer streams back as plain text; the sources travel in an `X-Sources` header so the UI can link citations to pages.
+3. **Embed** — chunks are embedded with `gemini-embedding-001` (`RETRIEVAL_DOCUMENT`), compressed to 8-bit vectors and sent back to the browser. The server stores nothing, so it runs on any serverless instance.
+4. **Retrieve** — `POST /api/embed` embeds the question (`RETRIEVAL_QUERY`); the browser picks the top 5 chunks by cosine similarity.
+5. **Answer** — `POST /api/chat` sends those chunks to Gemini as numbered sources and streams the answer back; citations link to the source pages.
 
 ```
 src/
   app/page.tsx              Upload screen, PDF viewer, chat UI
   app/api/upload/route.ts   PDF -> text -> chunks -> embeddings
-  app/api/chat/route.ts     Retrieval + streaming Gemini answer
-  lib/gemini.ts             Gemini client and batched embeddings
-  lib/rag.ts                Chunking, cosine similarity, in-memory store
+  app/api/embed/route.ts    Question -> embedding
+  app/api/chat/route.ts     Streaming Gemini answer from the chosen sources
+  lib/gemini.ts             Gemini client, retries, model fallback
+  lib/rag.ts                Chunking, cosine similarity, top-k retrieval
+  lib/vectors.ts            8-bit vector compression
 scripts/make-sample-pdf.mjs Generates the sample report in public/
 ```
 
@@ -54,7 +56,8 @@ scripts/make-sample-pdf.mjs Generates the sample report in public/
 ## Deploy
 
 Deploy to Vercel and add `GEMINI_API_KEY` under Project → Settings → Environment Variables.
-Note: the in-memory store resets when the server restarts, so users re-upload after a restart.
+The app is stateless: the indexed document lives in the browser tab, so reloading the page means uploading again.
+Vercel limits request bodies to 4.5 MB, hence the 4 MB PDF limit.
 
 ## Ideas for next steps
 

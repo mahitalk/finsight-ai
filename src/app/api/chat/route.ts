@@ -1,15 +1,41 @@
-import { CHAT_MODELS, embedTexts, friendlyError, getGemini, isRetryable, withRetry } from "@/lib/gemini";
-import { documents, topK, type Source } from "@/lib/rag";
+import { CHAT_MODELS, friendlyError, getGemini, isRetryable, withRetry } from "@/lib/gemini";
 
 interface ChatTurn {
   role: "user" | "assistant";
   content: string;
 }
 
+interface SourceText {
+  n: number;
+  page: number;
+  text: string;
+}
+
 interface ChatRequest {
-  docId: string;
+  docName?: string;
   question: string;
   history?: ChatTurn[];
+  /** The chunks the browser picked for this question (see topK in lib/rag.ts). */
+  sources: SourceText[];
+}
+
+const MAX_SOURCES = 8;
+const MAX_SOURCE_CHARS = 3000;
+
+function validSources(value: unknown): value is SourceText[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_SOURCES &&
+    value.every(
+      (s) =>
+        s &&
+        Number.isInteger(s.n) &&
+        Number.isInteger(s.page) &&
+        typeof s.text === "string" &&
+        s.text.length <= MAX_SOURCE_CHARS
+    )
+  );
 }
 
 const SYSTEM_PROMPT = `You are FinSight AI, an assistant that answers questions about a financial document.
@@ -19,7 +45,7 @@ Rules:
 - Quote figures exactly as written, with units and currency.
 - Be concise: short paragraphs or bullet points. Use a small markdown table when comparing numbers.`;
 
-function buildContext(sources: Source[]): string {
+function buildContext(sources: SourceText[]): string {
   return sources.map((s) => `[${s.n}] (page ${s.page})\n${s.text}`).join("\n\n");
 }
 
@@ -31,26 +57,24 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
 
-  const doc = documents.get(body.docId);
-  if (!doc) {
-    return Response.json(
-      { error: "Document not found. The server may have restarted — please upload it again." },
-      { status: 404 }
-    );
-  }
-  const question = body.question?.trim();
+  const question = typeof body.question === "string" ? body.question.trim() : "";
   if (!question) {
     return Response.json({ error: "Please type a question." }, { status: 400 });
   }
+  if (question.length > 2000) {
+    return Response.json({ error: "Question is too long (max 2,000 characters)." }, { status: 400 });
+  }
+  if (!validSources(body.sources)) {
+    return Response.json({ error: "Invalid sources." }, { status: 400 });
+  }
+  const sources = body.sources;
+  const docName = String(body.docName ?? "document").slice(0, 200);
 
   try {
-    const [queryVector] = await embedTexts([question], "RETRIEVAL_QUERY");
-    const sources = topK(doc.chunks, queryVector, 5);
-
     // Keep the last few turns so follow-up questions ("and in 2023?") work.
-    const history = (body.history ?? []).slice(-6).map((t) => ({
+    const history = (Array.isArray(body.history) ? body.history : []).slice(-6).map((t) => ({
       role: t.role === "assistant" ? "model" : "user",
-      parts: [{ text: t.content }],
+      parts: [{ text: String(t.content).slice(0, 8000) }],
     }));
 
     const contents = [
@@ -59,7 +83,7 @@ export async function POST(request: Request) {
         role: "user",
         parts: [
           {
-            text: `Document: ${doc.name}\n\nSources:\n${buildContext(sources)}\n\nQuestion: ${question}`,
+            text: `Document: ${docName}\n\nSources:\n${buildContext(sources)}\n\nQuestion: ${question}`,
           },
         ],
       },
@@ -111,16 +135,10 @@ export async function POST(request: Request) {
       },
     });
 
-    // Sources travel in a header so the UI can show citations before the text finishes.
-    const sourcesHeader = Buffer.from(
-      JSON.stringify(sources.map(({ n, page, text, score }) => ({ n, page, text: text.slice(0, 400), score })))
-    ).toString("base64");
-
     return new Response(body$, {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-cache",
-        "X-Sources": sourcesHeader,
       },
     });
   } catch (err) {

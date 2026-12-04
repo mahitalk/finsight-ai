@@ -1,16 +1,8 @@
-export interface Chunk {
-  id: number;
+/** A chunk of the document, with its embedding, as the browser keeps it. */
+export interface IndexedChunk {
   page: number; // 1-based page number in the PDF
   text: string;
-  embedding: number[];
-}
-
-export interface StoredDocument {
-  id: string;
-  name: string;
-  totalPages: number;
-  chunks: Chunk[];
-  createdAt: number;
+  vector: ArrayLike<number>;
 }
 
 export interface Source {
@@ -50,7 +42,7 @@ export function chunkPages(
   return out;
 }
 
-export function cosineSimilarity(a: number[], b: number[]): number {
+export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let dot = 0;
   let na = 0;
   let nb = 0;
@@ -62,17 +54,11 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
 }
 
-export function topK(chunks: Chunk[], query: number[], k = 5): Source[] {
+/** Picks the k chunks most similar to the question. Runs in the browser. */
+export function topK(chunks: IndexedChunk[], query: ArrayLike<number>, k = 5): Source[] {
   return chunks
-    .map((c) => ({ chunk: c, score: cosineSimilarity(c.embedding, query) }))
+    .map((c) => ({ chunk: c, score: cosineSimilarity(c.vector, query) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, k)
     .map(({ chunk, score }, i) => ({ n: i + 1, page: chunk.page, text: chunk.text, score }));
 }
-
-/**
- * In-memory document store. Kept on globalThis so it survives hot reloads in dev.
- * Documents are lost when the server restarts — fine for a demo.
- */
-const g = globalThis as unknown as { __finsightDocs?: Map<string, StoredDocument> };
-export const documents: Map<string, StoredDocument> = (g.__finsightDocs ??= new Map());

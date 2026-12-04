@@ -1,9 +1,15 @@
 import { extractText, getDocumentProxy } from "unpdf";
 import { embedTexts, friendlyError } from "@/lib/gemini";
-import { chunkPages, documents, type StoredDocument } from "@/lib/rag";
+import { chunkPages } from "@/lib/rag";
+import { packVector } from "@/lib/vectors";
 
-const MAX_BYTES = 15 * 1024 * 1024; // 15 MB
+// Vercel rejects request bodies above 4.5 MB, so stay under that.
+const MAX_BYTES = 4 * 1024 * 1024;
 
+/**
+ * PDF -> page text -> chunks -> embeddings. The server keeps nothing: the chunks and their
+ * (compressed) embeddings go back to the browser, which works on any serverless instance.
+ */
 export async function POST(request: Request) {
   try {
     const form = await request.formData();
@@ -16,7 +22,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "Only PDF files are supported." }, { status: 400 });
     }
     if (file.size > MAX_BYTES) {
-      return Response.json({ error: "PDF is larger than 15 MB." }, { status: 400 });
+      return Response.json({ error: "PDF is larger than 4 MB." }, { status: 400 });
     }
 
     const pdf = await getDocumentProxy(new Uint8Array(await file.arrayBuffer()));
@@ -35,20 +41,10 @@ export async function POST(request: Request) {
       "RETRIEVAL_DOCUMENT"
     );
 
-    const doc: StoredDocument = {
-      id: crypto.randomUUID(),
+    return Response.json({
       name: file.name,
       totalPages,
-      chunks: pieces.map((p, i) => ({ id: i, page: p.page, text: p.text, embedding: vectors[i] })),
-      createdAt: Date.now(),
-    };
-    documents.set(doc.id, doc);
-
-    return Response.json({
-      id: doc.id,
-      name: doc.name,
-      totalPages,
-      chunkCount: doc.chunks.length,
+      chunks: pieces.map((p, i) => ({ page: p.page, text: p.text, embedding: packVector(vectors[i]) })),
     });
   } catch (err) {
     console.error("Upload failed:", err);

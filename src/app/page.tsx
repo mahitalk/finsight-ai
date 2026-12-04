@@ -3,19 +3,20 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { topK, type IndexedChunk, type Source } from "@/lib/rag";
+import { unpackVector } from "@/lib/vectors";
 
+/** The indexed document lives in the browser, so any server instance can answer. */
 interface UploadedDoc {
-  id: string;
   name: string;
   totalPages: number;
-  chunkCount: number;
+  chunks: IndexedChunk[];
 }
 
-interface Source {
-  n: number;
-  page: number;
-  text: string;
-  score: number;
+interface UploadResponse {
+  name: string;
+  totalPages: number;
+  chunks: { page: number; text: string; embedding: string }[];
 }
 
 interface Message {
@@ -32,14 +33,15 @@ const SUGGESTIONS = [
   "Compare this year's figures with last year in a table",
 ];
 
-function decodeSources(header: string | null): Source[] {
-  if (!header) return [];
-  try {
-    const bytes = Uint8Array.from(atob(header), (c) => c.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return [];
-  }
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+  return data as T;
 }
 
 /** Turns "[2]" or "[1, 2]" in the answer into markdown links the renderer can make clickable. */
@@ -90,7 +92,12 @@ export default function Home() {
       const res = await fetch("/api/upload", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Upload failed.");
-      setDoc(data);
+      const uploaded = data as UploadResponse;
+      setDoc({
+        name: uploaded.name,
+        totalPages: uploaded.totalPages,
+        chunks: uploaded.chunks.map((c) => ({ page: c.page, text: c.text, vector: unpackVector(c.embedding) })),
+      });
       setPdfUrl(URL.createObjectURL(file));
       setViewerPage(1);
       setMessages([]);
@@ -119,17 +126,26 @@ export default function Home() {
       setMessages((prev) => [...prev.slice(0, -1), fn(prev[prev.length - 1])]);
 
     try {
+      // 1. Embed the question, then pick the most relevant chunks here in the browser.
+      const { embedding } = await postJson<{ embedding: string }>("/api/embed", { text: question });
+      const sources = topK(doc.chunks, unpackVector(embedding), 5);
+      updateLast((m) => ({ ...m, sources }));
+
+      // 2. Ask Gemini to answer from those chunks, streaming the reply.
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ docId: doc.id, question, history }),
+        body: JSON.stringify({
+          docName: doc.name,
+          question,
+          history,
+          sources: sources.map(({ n, page, text }) => ({ n, page, text })),
+        }),
       });
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error ?? "Something went wrong.");
       }
-      const sources = decodeSources(res.headers.get("X-Sources"));
-      updateLast((m) => ({ ...m, sources }));
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -196,7 +212,7 @@ export default function Home() {
             ) : (
               <>
                 <p className="text-lg font-medium">Drop a PDF here or click to choose</p>
-                <p className="mt-1 text-sm text-gray-500">Text-based PDFs up to 15 MB</p>
+                <p className="mt-1 text-sm text-gray-500">Text-based PDFs up to 4 MB</p>
               </>
             )}
             <input
@@ -242,7 +258,7 @@ export default function Home() {
           <div className="min-w-0">
             <p className="truncate font-medium">{doc.name}</p>
             <p className="text-xs text-gray-500">
-              {doc.totalPages} pages · {doc.chunkCount} chunks indexed · showing page {viewerPage}
+              {doc.totalPages} pages · {doc.chunks.length} chunks indexed · showing page {viewerPage}
             </p>
           </div>
           <button
