@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f7f8fa;
+  --foreground: #16181d;
 }
 
 @theme inline {
@@ -12,15 +12,17 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
+
+/* Markdown answers */
+.answer p { margin: 0.4rem 0; }
+.answer ul { list-style: disc; padding-left: 1.25rem; margin: 0.4rem 0; }
+.answer ol { list-style: decimal; padding-left: 1.25rem; margin: 0.4rem 0; }
+.answer table { border-collapse: collapse; margin: 0.5rem 0; font-size: 0.875rem; }
+.answer th, .answer td { border: 1px solid #d6dae1; padding: 0.3rem 0.6rem; text-align: left; }
+.answer th { background: #eef1f5; }
+.answer strong { font-weight: 600; }
